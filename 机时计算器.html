@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>机时计算器</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --panel:#ffffff; --ink:#1f2d3d; --sub:#64748b;
+    --line:#dbe3ec; --blue:#2563eb; --blue-l:#eff6ff;
+    --green-l:#ecfdf5; --green:#047857; --amber:#b45309;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1080px;margin:32px auto 60px;padding:0 20px}
+  header h1{font-size:26px;margin:0 0 4px}
+  header p{margin:0 0 22px;color:var(--sub);font-size:14px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+         padding:20px 22px;margin-bottom:18px;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+  .panel h2{font-size:17px;margin:0 0 16px;display:flex;align-items:center;gap:10px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 18px}
+  label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--sub)}
+  input,select{font:15px inherit;padding:8px 10px;border:1px solid var(--line);
+        border-radius:7px;background:#fff;color:var(--ink);width:100%}
+  input:focus,select:focus{outline:2px solid var(--blue-l);border-color:var(--blue)}
+  label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:14px}
+  label.check input{width:18px;height:18px}
+  .hint{font-size:12px;color:var(--sub)}
+  button{font:14px inherit;padding:7px 14px;border:1px solid var(--blue);
+        color:var(--blue);background:#fff;border-radius:7px;cursor:pointer}
+  button:hover{background:var(--blue-l)}
+  button.danger{border-color:#cbd5e1;color:var(--sub)}
+  button.danger:hover{background:#fef2f2;border-color:#fecaca;color:#b91c1c}
+  .spacer{flex:1}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th{background:var(--blue);color:#fff;font-weight:600;text-align:left;
+     padding:9px 10px;white-space:nowrap}
+  td{padding:8px 10px;border-bottom:1px solid var(--line)}
+  tbody tr:nth-child(even){background:#fafbfd}
+  td input{padding:6px 8px;font-size:14px;min-width:80px}
+  td.num,th.num{text-align:right}
+  .result-table td{font-variant-numeric:tabular-nums}
+  .result-table .hl{background:var(--green-l);color:var(--green);font-weight:700}
+  .summary{margin-top:16px;padding:14px 16px;background:var(--green-l);
+           border:1px solid #a7f3d0;border-radius:9px;font-size:15px}
+  .summary b{color:var(--green);font-size:17px}
+  .summary .muted{color:var(--sub);font-size:13px;margin-top:6px}
+  .toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+  footer{color:var(--sub);font-size:12px;text-align:center;margin-top:26px}
+  .warn{color:var(--amber);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>机时计算器</h1>
+    <p>收样后填几个数，立刻算出需要多少机时、几天能下机。单台/双柱双仪器都支持。</p>
+  </header>
+
+  <div class="panel">
+    <h2>公共参数</h2>
+    <div class="grid">
+      <label>起始上机时间
+        <input type="datetime-local" id="startTime">
+      </label>
+      <label>每天有效机时（h）
+        <input type="number" id="dailyHours" value="24" min="1" max="24" step="0.5">
+        <span class="hint">24 = 仪器连续跑；填 12 表示每天只跑 12 小时</span>
+      </label>
+      <label>QC 比例：每几针样品插一套 QC
+        <input type="number" id="qcInterval" value="10" min="1" step="1">
+        <span class="hint">例如 10 = 每 10 针样品插一套</span>
+      </label>
+      <label>每套 QC 的针数
+        <input type="number" id="qcPinsPerSet" value="2" min="1" step="1">
+        <span class="hint">一套 blank + QC 各一针 = 2</span>
+      </label>
+      <label>开机 SST + QCtest 针数
+        <input type="number" id="startupPins" value="2" min="0" step="1">
+        <span class="hint">开机跑系统适用性 + QCtest 稳定仪器，与样品同梯度</span>
+      </label>
+      <label>中途 QC 单针周期（min）
+        <input type="number" id="qcGradientMin" placeholder="留空 = 同样品梯度" min="0" step="0.5">
+        <span class="hint">仅中途插入的 blank+QC；留空即同梯度</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>仪器 / 色谱柱
+      <span class="spacer"></span>
+      <button id="dualBtn">双柱双仪器模板</button>
+      <button id="addBtn">+ 加一台</button>
+    </h2>
+    <div class="toolbar"><span class="hint">留空样品数或梯度的行不参与计算。</span></div>
+    <table>
+      <thead><tr>
+        <th style="width:26%">名称（柱 / 仪器）</th>
+        <th style="width:18%">样品数</th>
+        <th style="width:20%">梯度时间（min/针）</th>
+        <th style="width:14%">单柱机时（h）</th>
+        <th style="width:8%"></th>
+      </tr></thead>
+      <tbody id="chBody"></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>计算结果 <span class="spacer"></span>
+      <button id="copyBtn">复制结果</button>
+    </h2>
+    <table class="result-table">
+      <thead><tr>
+        <th>名称</th><th class="num">开机针</th><th class="num">样品针</th><th class="num">QC套</th>
+        <th class="num">QC针</th><th class="num">总针数</th>
+        <th class="num">总机时(h)</th><th class="num">所需天数</th><th>下机时间</th>
+      </tr></thead>
+      <tbody id="resultBody"></tbody>
+    </table>
+    <div class="summary" id="summary"></div>
+  </div>
+
+  <footer>机时计算器 · 纯本地计算，输入只存在你自己的浏览器里 · 无需联网</footer>
+</div>
+
+<script>
+/*
+ * 机时计算器 · 核心计算逻辑
+ * 纯函数，无 UI 依赖。浏览器里挂到 window.MT，Node 里可 require。
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  } else {
+    root.MT = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const DEFAULTS = {
+    startTime: '',        // 'YYYY-MM-DDTHH:mm'，本地时间
+    dailyHours: 24,       // 每天有效机时；24 = 连续跑
+    qcInterval: 10,       // 每 N 针样品插一套 QC
+    qcPinsPerSet: 2,      // 每套 QC 的针数（blank + QC 各一针 = 2）
+    qcGradientMin: null,  // 中途插入的 blank+QC 单针周期（分钟）；null = 与样品梯度相同
+    startupPins: 2,       // 开机 SST + QCtest 针数（稳定仪器用），按样品梯度计时
+    channels: []          // [{ name, samples, gradientMin }]
+  };
+
+  function toNum(v, fallback) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function pad(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function fmtDate(d) {
+    if (!(d instanceof Date) || isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // 起始时间 + 运行分钟数 → 下机时间。
+  // 模型：每天从起始时刻的「时:分」开工，跑满 dailyHours 后停机，次日同一时刻续上。
+  // dailyHours = 24 时退化为连续计时。
+  function finishTime(startTime, runMin, dailyHours) {
+    if (!startTime || !(runMin > 0)) return '';
+    const d = new Date(startTime);
+    if (isNaN(d.getTime())) return '';
+    const perDay = Math.max(1, toNum(dailyHours, 24)) * 60;
+    const fullDays = Math.floor(runMin / perDay);
+    const remainder = runMin - fullDays * perDay;
+    d.setDate(d.getDate() + fullDays);
+    d.setMinutes(d.getMinutes() + remainder);
+    return fmtDate(d);
+  }
+
+  // 算单台（单柱）仪器
+  function calcChannel(ch, cfg) {
+    const samples = Math.max(0, Math.floor(toNum(ch.samples, 0)));
+    const gradient = Math.max(0, toNum(ch.gradientMin, 0));
+    const qcGrad = cfg.qcGradientMin == null ? gradient : Math.max(0, toNum(cfg.qcGradientMin, 0));
+    const interval = Math.max(1, Math.floor(toNum(cfg.qcInterval, 10)));
+    const pinsPerSet = Math.max(0, Math.floor(toNum(cfg.qcPinsPerSet, 2)));
+
+    // 开机 SST + QCtest：按样品梯度计时（与样品 LC 方法一致）
+    const startupPins = samples > 0
+      ? Math.max(0, Math.floor(toNum(cfg.startupPins, 2)))
+      : 0;
+    // 中途 QC：每 interval 针样品插一套；没有样品时全都不跑
+    const qcSets = samples > 0 ? Math.ceil(samples / interval) : 0;
+    const qcPins = qcSets * pinsPerSet;
+    const totalPins = startupPins + samples + qcPins;
+    const totalMin = startupPins * gradient + samples * gradient + qcPins * qcGrad;
+    const totalHours = totalMin / 60;
+    const dailyMin = Math.max(1, toNum(cfg.dailyHours, 24)) * 60;
+    const days = totalMin / dailyMin;
+    const daysCeil = totalMin > 0 ? Math.ceil(days) : 0;
+
+    return {
+      name: ch.name || '仪器',
+      samples: samples,
+      gradientMin: gradient,
+      startupPins: startupPins,
+      qcGradientMin: qcGrad,
+      qcSets: qcSets,
+      qcPins: qcPins,
+      totalPins: totalPins,
+      totalMin: totalMin,
+      totalHours: totalHours,
+      days: days,
+      daysCeil: daysCeil,
+      finish: finishTime(cfg.startTime, totalMin, cfg.dailyHours)
+    };
+  }
+
+  // 总入口
+  function compute(input) {
+    const cfg = Object.assign({}, DEFAULTS, input || {});
+    cfg.channels = Array.isArray(cfg.channels) ? cfg.channels : [];
+    const channels = cfg.channels.map(function (ch) { return calcChannel(ch, cfg); });
+
+    let maxMin = 0;
+    let finish = '';
+    channels.forEach(function (r) {
+      if (r.totalMin > maxMin) {
+        maxMin = r.totalMin;
+        finish = r.finish;
+      }
+    });
+    const dailyMin = Math.max(1, toNum(cfg.dailyHours, 24)) * 60;
+    const projectDays = maxMin / dailyMin;
+
+    return {
+      channels: channels,
+      totalMin: maxMin,
+      totalHours: maxMin / 60,
+      days: projectDays,
+      daysCeil: maxMin > 0 ? Math.ceil(projectDays) : 0,
+      finish: finish,
+      config: cfg
+    };
+  }
+
+  return {
+    DEFAULTS: DEFAULTS,
+    compute: compute,
+    calcChannel: calcChannel,
+    finishTime: finishTime,
+    fmtDate: fmtDate
+  };
+});
+
+</script>
+<script>
+(function(){
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const GLOBAL_IDS = ['startTime','dailyHours','qcInterval','qcPinsPerSet','startupPins','qcGradientMin'];
+  const KEY = 's004_mt_state_v1';
+
+  function defaultStart(){
+    const d = new Date(); d.setMinutes(0,0,0); d.setHours(d.getHours()+1);
+    const p = n => String(n).padStart(2,'0');
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':00';
+  }
+  function blankChannel(){
+    return {name:'仪器1', samples:'', gradientMin:''};
+  }
+  function load(){
+    try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s) return s; }catch(e){}
+    return null;
+  }
+  function save(){
+    const s = {global:{}, channels:[]};
+    GLOBAL_IDS.forEach(id => { s.global[id] = $(id).type==='checkbox' ? $(id).checked : $(id).value; });
+    document.querySelectorAll('#chBody tr').forEach(tr=>{
+      s.channels.push({
+        name: tr.querySelector('.c-name').value,
+        samples: tr.querySelector('.c-samples').value,
+        gradientMin: tr.querySelector('.c-grad').value
+      });
+    });
+    localStorage.setItem(KEY, JSON.stringify(s));
+  }
+  function readGlobal(){
+    const g = {};
+    GLOBAL_IDS.forEach(id=>{
+      const el = $(id);
+      g[id] = el.type==='checkbox' ? el.checked : el.value;
+    });
+    return g;
+  }
+  function readChannels(){
+    return Array.from(document.querySelectorAll('#chBody tr')).map(tr=>({
+      name: tr.querySelector('.c-name').value.trim(),
+      samples: tr.querySelector('.c-samples').value,
+      gradientMin: tr.querySelector('.c-grad').value
+    }));
+  }
+  function addRow(ch){
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td><input class="c-name" placeholder="如 HL6000-C18"></td>'+
+      '<td><input class="c-samples" type="number" min="0" step="1" placeholder="0"></td>'+
+      '<td><input class="c-grad" type="number" min="0" step="0.5" placeholder="0"></td>'+
+      '<td class="num c-hours" style="color:var(--sub)">—</td>'+
+      '<td><button class="danger c-del" title="删除">×</button></td>';
+    tr.querySelector('.c-name').value = ch.name || '';
+    tr.querySelector('.c-samples').value = ch.samples || '';
+    tr.querySelector('.c-grad').value = ch.gradientMin || '';
+    tr.querySelector('.c-del').addEventListener('click', ()=>{ tr.remove(); calc(); });
+    $('chBody').appendChild(tr);
+    tr.querySelectorAll('input').forEach(i=>i.addEventListener('input', calc));
+    return tr;
+  }
+  function render(){
+    const s = load();
+    if(s && s.global){
+      GLOBAL_IDS.forEach(id=>{
+        if(!(id in s.global)) return;
+        const el = $(id);
+        if(el.type==='checkbox') el.checked = !!s.global[id];
+        else el.value = s.global[id];
+      });
+    }
+    if(!$('startTime').value) $('startTime').value = defaultStart();
+    const chans = (s && s.channels && s.channels.length) ? s.channels : [blankChannel()];
+    $('chBody').innerHTML = '';
+    chans.forEach(addRow);
+  }
+  function fmt(n, d=0){
+    const v = Number(n);
+    return Number.isFinite(v) ? v.toFixed(d) : '—';
+  }
+  function calc(){
+    save();
+    const g = readGlobal();
+    const input = {
+      startTime: g.startTime,
+      dailyHours: g.dailyHours,
+      qcInterval: g.qcInterval,
+      qcPinsPerSet: g.qcPinsPerSet,
+      qcGradientMin: g.qcGradientMin === '' ? null : g.qcGradientMin,
+      startupPins: g.startupPins,
+      channels: readChannels()
+    };
+    const r = MT.compute(input);
+    // 行内机时
+    const rows = document.querySelectorAll('#chBody tr');
+    r.channels.forEach((c,i)=>{
+      if(rows[i]) rows[i].querySelector('.c-hours').textContent = c.totalHours>0 ? fmt(c.totalHours,1) : '—';
+    });
+    // 结果表
+    $('resultBody').innerHTML = r.channels.map(c=>
+      '<tr>'+
+      '<td>'+escapeHtml(c.name)+'</td>'+
+      '<td class="num">'+c.startupPins+'</td>'+
+      '<td class="num">'+c.samples+'</td>'+
+      '<td class="num">'+c.qcSets+'</td>'+
+      '<td class="num">'+c.qcPins+'</td>'+
+      '<td class="num">'+c.totalPins+'</td>'+
+      '<td class="num">'+fmt(c.totalHours,1)+'</td>'+
+      '<td class="num">'+c.daysCeil+'</td>'+
+      '<td>'+(c.finish||'—')+'</td>'+
+      '</tr>'
+    ).join('');
+    if(!r.channels.length) $('resultBody').innerHTML = '<tr><td colspan="9" style="color:var(--sub)">至少填一台仪器</td></tr>';
+
+    if(r.totalMin>0){
+      const finishIdx = r.channels.findIndex(c=>c.finish===r.finish);
+      $('summary').innerHTML =
+        '<div>全部跑完：<b>'+r.finish+'</b>　·　共约 <b>'+fmt(r.totalHours,1)+' 机时</b>　·　占 <b>'+r.daysCeil+' 天</b></div>'+
+        '<div class="muted">'+ (r.channels.length>1
+          ? '并行 '+r.channels.length+' 台，总时长取决于最慢的那台'+(finishIdx>=0?'（'+escapeHtml(r.channels[finishIdx].name)+'）':'')+'。'
+          : '按每天 '+fmt(g.dailyHours,1)+' 小时有效机时估算。') +
+        '　开机 '+fmt(g.startupPins)+' 针 SST+QCtest + 每 '+fmt(g.qcInterval)+' 针样品插 '+fmt(g.qcPinsPerSet)+' 针 QC。</div>';
+      $('summary').dataset.finish = r.finish;
+      $('summary').dataset.hours = fmt(r.totalHours,1);
+      $('summary').dataset.days = r.daysCeil;
+    } else {
+      $('summary').innerHTML = '<div class="muted">填入样品数和梯度时间后自动计算。</div>';
+      $('summary').dataset.finish = '';
+    }
+  }
+  function escapeHtml(s){
+    return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  GLOBAL_IDS.forEach(id=>$(id).addEventListener('input', calc));
+  $('addBtn').addEventListener('click', ()=>{ addRow({name:'仪器'+(document.querySelectorAll('#chBody tr').length+1)}); calc(); });
+  $('dualBtn').addEventListener('click', ()=>{
+    $('chBody').innerHTML='';
+    addRow({name:'色谱柱1 / 仪器1'});
+    addRow({name:'色谱柱2 / 仪器2'});
+    calc();
+  });
+  $('copyBtn').addEventListener('click', async ()=>{
+    const sum = $('summary');
+    if(!sum.dataset.finish){ alert('还没有可复制的结果'); return; }
+    const g = readGlobal();
+    let lines = [
+      '【机时评估】',
+      '起始：'+g.startTime.replace('T',' '),
+      '每天有效机时：'+g.dailyHours+' h',
+      '开机 SST+QCtest：'+g.startupPins+'针（同样品梯度）；中途QC：每'+g.qcInterval+'针插'+g.qcPinsPerSet+'针',
+      ''
+    ];
+    r_channels().forEach(c=>{
+      lines.push(c.name+'：样品'+c.samples+'针 + QC'+c.qcPins+'针 = '+c.totalPins+'针，'+fmt(c.totalHours,1)+'h，'+c.daysCeil+'天，下机 '+c.finish);
+    });
+    lines.push('', '全部下机：'+sum.dataset.finish+'，共 '+sum.dataset.hours+' 机时，占 '+sum.dataset.days+' 天');
+    const text = lines.join('\n');
+    try{ await navigator.clipboard.writeText(text); $('copyBtn').textContent='已复制'; setTimeout(()=>$('copyBtn').textContent='复制结果',1500); }
+    catch(e){ prompt('手动复制：', text); }
+  });
+  // copyBtn 用到的通道结果（从当前输入现算，避免依赖闭包）
+  function r_channels(){
+    const g = readGlobal();
+    return MT.compute({
+      startTime:g.startTime, dailyHours:g.dailyHours, qcInterval:g.qcInterval,
+      qcPinsPerSet:g.qcPinsPerSet, qcGradientMin:g.qcGradientMin===''?null:g.qcGradientMin,
+      startupPins:g.startupPins, channels:readChannels()
+    }).channels;
+  }
+  render();
+  calc();
+})();
+</script>
+</body>
+</html>

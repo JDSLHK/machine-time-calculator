@@ -1,0 +1,12 @@
+__pycache__/
+build/
+dist/
+docs/_e2e_out/
+*.raw
+*.tmp
+*.tmp.js
+
+# Local-only files (not part of the public package)
+.workbuddy/
+AGENTS.md
+文章/
